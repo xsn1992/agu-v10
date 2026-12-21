@@ -346,6 +346,9 @@ export async function dispatchToEnabledChannels(params: {
         const targetUrl = cfg.dingtalkSecret
           ? signDingTalkWebhookUrl(chk.url.toString(), cfg.dingtalkSecret)
           : chk.url.toString();
+        const kw = (process.env.PUSH_DINGTALK_KEYWORD || '').trim();
+        const dtTitle = kw && !msg.title.includes(kw) ? `[${kw}] ${msg.title}` : msg.title;
+        const dtText = kw && !msg.markdown.includes(kw) ? `**[${kw}]**\n\n${msg.markdown}` : msg.markdown;
         const resp = await fetch(targetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -353,16 +356,28 @@ export async function dispatchToEnabledChannels(params: {
           signal: AbortSignal.timeout(7000),
           body: JSON.stringify({
             msgtype: 'markdown',
-            markdown: { title: msg.title, text: msg.markdown },
+            markdown: { title: dtTitle, text: dtText },
           }),
         });
-        const detail = resp.ok ? `HTTP ${resp.status} 发送成功` : `钉钉返回 HTTP ${resp.status}`;
-        results.push({ channel: '钉钉机器人', ok: resp.ok, detail });
+        let dtOk = resp.ok;
+        let detail = resp.ok ? `HTTP ${resp.status} 发送成功` : `钉钉返回 HTTP ${resp.status}`;
+        if (resp.ok) {
+          try {
+            const body = (await resp.json()) as { errcode?: number; errmsg?: string };
+            if (typeof body?.errcode === 'number' && body.errcode !== 0) {
+              dtOk = false;
+              detail = `钉钉拒绝 (errcode=${body.errcode}): ${body.errmsg || 'unknown'}`;
+            }
+          } catch {
+            // Non-JSON 2xx response treated as success
+          }
+        }
+        results.push({ channel: '钉钉机器人', ok: dtOk, detail });
         recordDispatch({
           triggerSource: params.triggerSource,
           channel: '钉钉机器人',
-          ok: resp.ok,
-          summary: `${msg.title} · ${detail}`,
+          ok: dtOk,
+          summary: `${dtTitle} · ${detail}`,
         });
       } catch (err) {
         const detail = err instanceof Error ? err.message : '钉钉请求失败';

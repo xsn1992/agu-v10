@@ -94,15 +94,16 @@ jobs:
           PUSH_STATE_FILE: .apexquant-push-state.json
           LIVE_HISTORY_FILE: src/quant/data/v10LiveHistory.json
           PUSH_AUTO_REFRESH: 'true'
-          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'false' }}
+          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'true' }}
           PUSH_DINGTALK_WEBHOOK: ${{ secrets.PUSH_DINGTALK_WEBHOOK }}
           PUSH_DINGTALK_SECRET: ${{ secrets.PUSH_DINGTALK_SECRET }}
+          PUSH_DINGTALK_KEYWORD: ${{ secrets.PUSH_DINGTALK_KEYWORD || 'V10' }}
           PUSH_FEISHU_ENABLED: ${{ secrets.PUSH_FEISHU_ENABLED || 'false' }}
           PUSH_FEISHU_WEBHOOK: ${{ secrets.PUSH_FEISHU_WEBHOOK }}
           PUSH_FEISHU_SECRET: ${{ secrets.PUSH_FEISHU_SECRET }}
           PUSH_WEBHOOK_ENABLED: ${{ secrets.PUSH_WEBHOOK_ENABLED || 'false' }}
           PUSH_WEBHOOK_URL: ${{ secrets.PUSH_WEBHOOK_URL }}
-          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'true' }}
+          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'false' }}
           PUSH_SMTP_HOST: ${{ secrets.PUSH_SMTP_HOST || secrets.EMAIL_SMTP_SERVER || 'smtp.qq.com' }}
           PUSH_SMTP_PORT: ${{ secrets.PUSH_SMTP_PORT || secrets.EMAIL_SMTP_PORT || '465' }}
           PUSH_SMTP_SECURE: ${{ secrets.PUSH_SMTP_SECURE || 'true' }}
@@ -249,15 +250,16 @@ jobs:
           PUSH_STATE_FILE: .apexquant-push-state.json
           LIVE_HISTORY_FILE: src/quant/data/v10LiveHistory.json
           PUSH_AUTO_REFRESH: 'true'
-          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'false' }}
+          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'true' }}
           PUSH_DINGTALK_WEBHOOK: ${{ secrets.PUSH_DINGTALK_WEBHOOK }}
           PUSH_DINGTALK_SECRET: ${{ secrets.PUSH_DINGTALK_SECRET }}
+          PUSH_DINGTALK_KEYWORD: ${{ secrets.PUSH_DINGTALK_KEYWORD || 'V10' }}
           PUSH_FEISHU_ENABLED: ${{ secrets.PUSH_FEISHU_ENABLED || 'false' }}
           PUSH_FEISHU_WEBHOOK: ${{ secrets.PUSH_FEISHU_WEBHOOK }}
           PUSH_FEISHU_SECRET: ${{ secrets.PUSH_FEISHU_SECRET }}
           PUSH_WEBHOOK_ENABLED: ${{ secrets.PUSH_WEBHOOK_ENABLED || 'false' }}
           PUSH_WEBHOOK_URL: ${{ secrets.PUSH_WEBHOOK_URL }}
-          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'true' }}
+          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'false' }}
           PUSH_SMTP_HOST: ${{ secrets.PUSH_SMTP_HOST || secrets.EMAIL_SMTP_SERVER || 'smtp.qq.com' }}
           PUSH_SMTP_PORT: ${{ secrets.PUSH_SMTP_PORT || secrets.EMAIL_SMTP_PORT || '465' }}
           PUSH_SMTP_SECURE: ${{ secrets.PUSH_SMTP_SECURE || 'true' }}
@@ -342,7 +344,7 @@ jobs:
         run: |
           echo "hash=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
-      - name: Wait until exact 16:00 CST & send daily holdings + trades email
+      - name: Wait until exact 16:00 CST & send daily holdings + trades summary
         env:
           TZ: Asia/Shanghai
           NODE_OPTIONS: '--max-old-space-size=4096'
@@ -353,15 +355,16 @@ jobs:
           PUSH_STATE_FILE: .apexquant-push-state.json
           LIVE_HISTORY_FILE: src/quant/data/v10LiveHistory.json
           PUSH_AUTO_REFRESH: 'true'
-          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'false' }}
+          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'true' }}
           PUSH_DINGTALK_WEBHOOK: ${{ secrets.PUSH_DINGTALK_WEBHOOK }}
           PUSH_DINGTALK_SECRET: ${{ secrets.PUSH_DINGTALK_SECRET }}
+          PUSH_DINGTALK_KEYWORD: ${{ secrets.PUSH_DINGTALK_KEYWORD || 'V10' }}
           PUSH_FEISHU_ENABLED: ${{ secrets.PUSH_FEISHU_ENABLED || 'false' }}
           PUSH_FEISHU_WEBHOOK: ${{ secrets.PUSH_FEISHU_WEBHOOK }}
           PUSH_FEISHU_SECRET: ${{ secrets.PUSH_FEISHU_SECRET }}
           PUSH_WEBHOOK_ENABLED: ${{ secrets.PUSH_WEBHOOK_ENABLED || 'false' }}
           PUSH_WEBHOOK_URL: ${{ secrets.PUSH_WEBHOOK_URL }}
-          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'true' }}
+          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'false' }}
           PUSH_SMTP_HOST: ${{ secrets.PUSH_SMTP_HOST || secrets.EMAIL_SMTP_SERVER || 'smtp.qq.com' }}
           PUSH_SMTP_PORT: ${{ secrets.PUSH_SMTP_PORT || secrets.EMAIL_SMTP_PORT || '465' }}
           PUSH_SMTP_SECURE: ${{ secrets.PUSH_SMTP_SECURE || 'true' }}
