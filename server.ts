@@ -9,7 +9,7 @@ import {
   getChinaTodayDate,
   STRATEGY_V10_CONFIG,
 } from './src/quant/constants';
-import { getRealStockDataset } from './src/quant/marketData';
+import { getRealStockDataset, getStockShardFreshnessStats } from './src/quant/marketData';
 import {
   resolveStrategyDisplayName,
   resolveStrategyPresetKey,
@@ -173,14 +173,16 @@ async function ensureLatestMarketData(force = false): Promise<RealDataSyncResult
 
 async function ensureFreshSessionLiveQuotes(latestDate: string): Promise<void> {
   const session = getTradingSessionStatus();
+  const freshness = getStockShardFreshnessStats();
+  const hasStaleStockShards = freshness.staleRecentStocks > 5;
   const isStaleWeekday =
     session.isWeekday &&
     session.clockText >= '09:00:00' &&
     latestDate < session.dateStr;
-  if (!session.inSession && !isStaleWeekday) return;
+  if (!session.inSession && !isStaleWeekday && !hasStaleStockShards) return;
 
   const now = Date.now();
-  if (now - lastAutoLiveQuoteAtMs < 45 * 1000) return;
+  if (!hasStaleStockShards && now - lastAutoLiveQuoteAtMs < 45 * 1000) return;
   if (inflightAutoLiveQuote) return inflightAutoLiveQuote;
 
   lastAutoLiveQuoteAtMs = now;

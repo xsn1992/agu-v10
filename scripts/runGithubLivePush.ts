@@ -6,7 +6,7 @@ import {
   STRATEGY_V10_CONFIG,
 } from '../src/quant/constants';
 import { runBacktest } from '../src/quant/backtestEngine';
-import { getRealMarketDataset } from '../src/quant/marketData';
+import { getRealMarketDataset, getStockShardFreshnessStats } from '../src/quant/marketData';
 import {
   syncLiveBatchQuotesForUniverse,
   syncRealMarketDataToLatest,
@@ -227,6 +227,8 @@ async function runSingleTick(opts: {
 
   const dsMeta = getRealMarketDataset();
   const dsLatestDate = dsMeta.dates[dsMeta.dates.length - 1] || '';
+  const stockFreshness = getStockShardFreshnessStats();
+  const hasStaleStockShards = stockFreshness.staleRecentStocks > 5;
   const calendarGapDays =
     dsLatestDate && session.dateStr
       ? Math.round(
@@ -236,12 +238,17 @@ async function runSingleTick(opts: {
         )
       : 999;
   const maxAllowedGap = session.weekday === 1 ? 3 : 1;
-  const needsAutoHeal = session.isWeekday && calendarGapDays > maxAllowedGap;
+  const needsAutoHeal =
+    (session.isWeekday && calendarGapDays > maxAllowedGap) || hasStaleStockShards;
   const isPostCloseSyncWindow =
     isPostCloseSyncClockWindow && dsLatestDate < session.dateStr;
 
   if (shouldSyncDailyHistory || needsAutoHeal || isPostCloseSyncWindow) {
-    if (needsAutoHeal && !shouldSyncDailyHistory) {
+    if (hasStaleStockShards && !shouldSyncDailyHistory) {
+      console.log(
+        `[AV10] Stock shards lag behind ${dsLatestDate} (${stockFreshness.staleRecentStocks} active stocks missing); auto-healing all stock shards...`
+      );
+    } else if (needsAutoHeal && !shouldSyncDailyHistory) {
       console.log(
         `[AV10] Daily dataset (${dsLatestDate}) lags behind ${session.dateStr}; auto-healing missing historical daily K-lines...`
       );

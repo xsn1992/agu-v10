@@ -76,14 +76,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download daily-data-latest \
-            --pattern 'real*DataDaily.json.gz' \
+            --pattern 'real*.json.gz' \
             --dir src/quant/data \
             --clobber || echo "No rolling snapshot release yet; using repo baseline."
 
       - name: Record daily dataset checksum before session
         id: pre-hash
         run: |
-          echo "hash=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "hash=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz src/quant/data/realStockDataExtra*.json.gz | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       - name: Run pre-warmed 5-min exact CST session daemon
         env:
@@ -131,17 +131,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRE_HASH: ${{ steps.pre-hash.outputs.hash }}
         run: |
-          POST_HASH=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')
+          POST_HASH=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz src/quant/data/realStockDataExtra*.json.gz | sha256sum | awk '{print $1}')
           if [ "$PRE_HASH" != "$POST_HASH" ]; then
             if gh release view daily-data-latest >/dev/null 2>&1; then
               gh release upload daily-data-latest \
                 src/quant/data/realMarketDataDaily.json.gz \
                 src/quant/data/realStockDataDaily.json.gz \
+                src/quant/data/realStockDataExtra*.json.gz \
                 --clobber
             else
               gh release create daily-data-latest \
                 src/quant/data/realMarketDataDaily.json.gz \
                 src/quant/data/realStockDataDaily.json.gz \
+                src/quant/data/realStockDataExtra*.json.gz \
                 --title "AV10 Rolling Daily Market Snapshot" \
                 --notes "Automated daily market K-line snapshot updated after close." \
                 --target "${{ github.sha }}"
@@ -234,7 +236,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download daily-data-latest \
-            --pattern 'real*DataDaily.json.gz' \
+            --pattern 'real*.json.gz' \
             --dir src/quant/data \
             --clobber || echo "No rolling snapshot release yet; using repo baseline."
 
@@ -335,14 +337,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download daily-data-latest \
-            --pattern 'real*DataDaily.json.gz' \
+            --pattern 'real*.json.gz' \
             --dir src/quant/data \
             --clobber || echo "No rolling snapshot release yet; using repo baseline."
 
       - name: Record daily dataset checksum before summary
         id: pre-hash
         run: |
-          echo "hash=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "hash=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz src/quant/data/realStockDataExtra*.json.gz | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       - name: Wait until exact 16:00 CST & send daily holdings + trades summary
         env:
@@ -392,17 +394,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRE_HASH: ${{ steps.pre-hash.outputs.hash }}
         run: |
-          POST_HASH=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')
+          POST_HASH=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz src/quant/data/realStockDataExtra*.json.gz | sha256sum | awk '{print $1}')
           if [ "$PRE_HASH" != "$POST_HASH" ]; then
             if gh release view daily-data-latest >/dev/null 2>&1; then
               gh release upload daily-data-latest \
                 src/quant/data/realMarketDataDaily.json.gz \
                 src/quant/data/realStockDataDaily.json.gz \
+                src/quant/data/realStockDataExtra*.json.gz \
                 --clobber
             else
               gh release create daily-data-latest \
                 src/quant/data/realMarketDataDaily.json.gz \
                 src/quant/data/realStockDataDaily.json.gz \
+                src/quant/data/realStockDataExtra*.json.gz \
                 --title "AV10 Rolling Daily Market Snapshot" \
                 --notes "Automated daily market K-line snapshot updated after close." \
                 --target "${{ github.sha }}"

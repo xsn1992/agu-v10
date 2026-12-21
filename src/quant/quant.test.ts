@@ -9,9 +9,11 @@ import {
 import {
   getRealMarketDataset,
   getRealStockDataset,
+  getStockShardFreshnessStats,
   RealMarketDataset,
   RealStockDataset,
 } from './marketData';
+import { listStockDataPaths } from './realDataUpdater';
 import {
   evalChronoMinuteStopOrTp,
   getRealMinuteBar,
@@ -1935,5 +1937,21 @@ test('liveHistoryStore deduplicates trades, filters <100 shares, and computes at
   assert.ok(perf.ytdReturnPct > 1.0);
 });
 
+test('All stock shards (base + realStockDataExtra*) are discovered and stay synchronized with market dataset latest bar', () => {
+  const shardPaths = listStockDataPaths();
+  assert.ok(shardPaths.length >= 4, `Expected >=4 stock shard files, got ${shardPaths.length}`);
+  assert.ok(shardPaths.some((p) => p.endsWith('realStockDataDaily.json.gz')));
+  assert.ok(shardPaths.some((p) => /realStockDataExtra0\.json\.gz$/.test(p)));
 
-
+  const stats = getStockShardFreshnessStats();
+  assert.ok(stats.totalStocks >= 1200, `Expected >=1200 stocks across shards, got ${stats.totalStocks}`);
+  assert.equal(stats.latestStockDate, stats.latestMarketDate);
+  assert.ok(
+    stats.staleRecentStocks <= 10,
+    `Expected <=10 recently halted/stale stocks, got ${stats.staleRecentStocks} of ${stats.totalStocks}`
+  );
+  assert.ok(
+    stats.stocksAtLatest >= Math.floor(stats.totalStocks * 0.95),
+    `Expected >=95% of stocks synchronized at ${stats.latestMarketDate}, got ${stats.stocksAtLatest}/${stats.totalStocks}`
+  );
+});

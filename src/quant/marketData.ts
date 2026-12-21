@@ -143,6 +143,49 @@ export function clearMarketDatasetCache() {
   cachedStockDataset = null;
 }
 
+export interface StockShardFreshnessStats {
+  totalStocks: number;
+  stocksAtLatest: number;
+  staleRecentStocks: number;
+  latestMarketDate: string;
+  latestStockDate: string;
+}
+
+export function getStockShardFreshnessStats(): StockShardFreshnessStats {
+  const ds = getRealMarketDataset();
+  const sds = getRealStockDataset();
+  const latestMarketIdx = Math.max(0, ds.dates.length - 1);
+  const latestMarketDate = ds.dates[latestMarketIdx] || '';
+  if (!sds || sds.stocks.length === 0) {
+    return {
+      totalStocks: 0,
+      stocksAtLatest: 0,
+      staleRecentStocks: 0,
+      latestMarketDate,
+      latestStockDate: '',
+    };
+  }
+  let stocksAtLatest = 0;
+  let staleRecentStocks = 0;
+  let latestStockDate = '';
+  for (let i = 0; i < sds.stocks.length; i++) {
+    const m = sds.stocks[i];
+    if (m.lastDate > latestStockDate) latestStockDate = m.lastDate;
+    if (m.lastBarIdx >= latestMarketIdx) {
+      stocksAtLatest++;
+    } else if (m.lastBarIdx >= latestMarketIdx - 15) {
+      staleRecentStocks++;
+    }
+  }
+  return {
+    totalStocks: sds.stocks.length,
+    stocksAtLatest,
+    staleRecentStocks,
+    latestMarketDate,
+    latestStockDate,
+  };
+}
+
 export function getRealStockDataset(): RealStockDataset | null {
   if (cachedStockDataset) return cachedStockDataset;
   const stockGzPath = path.resolve(process.cwd(), 'src/quant/data/realStockDataDaily.json.gz');

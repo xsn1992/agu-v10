@@ -105,6 +105,39 @@ const STOCK_DATA_PATH = path.resolve(
   'src/quant/data/realStockDataDaily.json.gz'
 );
 
+export function listStockDataPaths(): string[] {
+  const dataDir = path.dirname(STOCK_DATA_PATH);
+  if (!fs.existsSync(dataDir)) return [];
+  const files = fs
+    .readdirSync(dataDir)
+    .filter(
+      (f) =>
+        f === 'realStockDataDaily.json.gz' ||
+        /^realStockDataExtra\d+\.json\.gz$/.test(f)
+    )
+    .sort((a, b) => {
+      if (a === 'realStockDataDaily.json.gz') return -1;
+      if (b === 'realStockDataDaily.json.gz') return 1;
+      return a.localeCompare(b, undefined, { numeric: true });
+    });
+  return files.map((f) => path.join(dataDir, f));
+}
+
+function isStockPayloadBehind(
+  sp: RawRealStockPayload,
+  targetDate: string,
+  targetDateLen: number
+): boolean {
+  if (!Array.isArray(sp.dates) || !Array.isArray(sp.stocks) || sp.stocks.length === 0) {
+    return false;
+  }
+  if (sp.dates.length < targetDateLen) return true;
+  const activeStocksAtLatest = sp.stocks.filter((s) => s.lastDate >= targetDate).length;
+  // Active A-share shards normally have ~97-100% coverage on the latest trading day;
+  // <90% catches partial shard failures without looping on a handful of halted/delisted names.
+  return activeStocksAtLatest < Math.floor(sp.stocks.length * 0.9);
+}
+
 let inflightSync: Promise<RealDataSyncResult> | null = null;
 let lastCheckedAtMs = 0;
 let lastSyncResult: RealDataSyncResult | null = null;
@@ -228,19 +261,31 @@ function getStockQfqDivisor(qfqList: StockQfqEntry[], day: string): number {
   return 1;
 }
 
-async function syncRealStockData(
+async function syncSingleStockShard(
+  filePath: string,
   benchmarkDates: string[],
   dateIndexMap: Map<string, number>,
-  addedDays: number
-): Promise<void> {
-  if (!fs.existsSync(STOCK_DATA_PATH)) return;
+  addedDays: number,
+  options?: { onlyIfBehind?: boolean }
+): Promise<{ updatedStocks: number; skipped: boolean }> {
+  if (!fs.existsSync(filePath)) return { updatedStocks: 0, skipped: true };
   const stockPayload = JSON.parse(
-    zlib.gunzipSync(fs.readFileSync(STOCK_DATA_PATH)).toString('utf8')
+    zlib.gunzipSync(fs.readFileSync(filePath)).toString('utf8')
   ) as RawRealStockPayload;
 
+  const targetDate = benchmarkDates[benchmarkDates.length - 1] || '';
+  if (
+    options?.onlyIfBehind &&
+    !isStockPayloadBehind(stockPayload, targetDate, benchmarkDates.length)
+  ) {
+    return { updatedStocks: 0, skipped: true };
+  }
+
   const oldDates = stockPayload.dates;
-  const tailLookback = Math.min(3000, Math.max(45, addedDays + 35));
-  const BATCH = 30;
+  const dateGap = Math.max(0, benchmarkDates.length - oldDates.length);
+  const tailLookback = Math.min(3000, Math.max(45, Math.max(addedDays, dateGap) + 35));
+  const BATCH = 40;
+  let updatedStocks = 0;
 
   for (let i = 0; i < stockPayload.stocks.length; i += BATCH) {
     const chunk = stockPayload.stocks.slice(i, i + BATCH);
@@ -320,6 +365,7 @@ async function syncRealStockData(
         if (stk.bars.length > 0) {
           stk.firstDate = benchmarkDates[stk.bars[0][0]];
           stk.lastDate = benchmarkDates[stk.bars[stk.bars.length - 1][0]];
+          updatedStocks++;
         }
       })
     );
@@ -329,10 +375,32 @@ async function syncRealStockData(
   stockPayload.generatedAt = new Date().toISOString();
   stockPayload.stockCount = stockPayload.stocks.length;
 
-  const tmpStockPath = `${STOCK_DATA_PATH}.tmp`;
+  const tmpStockPath = `${filePath}.tmp`;
   const gzStock = zlib.gzipSync(JSON.stringify(stockPayload), { level: 6 });
   fs.writeFileSync(tmpStockPath, gzStock);
-  fs.renameSync(tmpStockPath, STOCK_DATA_PATH);
+  fs.renameSync(tmpStockPath, filePath);
+  return { updatedStocks, skipped: false };
+}
+
+async function syncRealStockData(
+  benchmarkDates: string[],
+  dateIndexMap: Map<string, number>,
+  addedDays: number,
+  options?: { onlyBehindShards?: boolean }
+): Promise<{ updatedStocks: number; updatedShards: number }> {
+  const shardPaths = listStockDataPaths();
+  let updatedStocks = 0;
+  let updatedShards = 0;
+  for (const fp of shardPaths) {
+    const r = await syncSingleStockShard(fp, benchmarkDates, dateIndexMap, addedDays, {
+      onlyIfBehind: options?.onlyBehindShards,
+    });
+    if (!r.skipped) {
+      updatedShards++;
+      updatedStocks += r.updatedStocks;
+    }
+  }
+  return { updatedStocks, updatedShards };
 }
 
 async function fetchEtfDirectoryFromSina(): Promise<
@@ -533,17 +601,17 @@ async function performSync(force: boolean): Promise<RealDataSyncResult> {
     const sameDayChanged = latestMarketDate === previousDate && (closeChanged || volChanged);
 
     let stocksBehind = false;
-    if (fs.existsSync(STOCK_DATA_PATH)) {
+    for (const shardPath of listStockDataPaths()) {
       try {
         const sp = JSON.parse(
-          zlib.gunzipSync(fs.readFileSync(STOCK_DATA_PATH)).toString('utf8')
+          zlib.gunzipSync(fs.readFileSync(shardPath)).toString('utf8')
         ) as RawRealStockPayload;
-        const activeStocksAtLatest = sp.stocks.filter((s) => s.lastDate >= latestMarketDate).length;
-        if (sp.dates.length < payload.dates.length || activeStocksAtLatest < Math.floor(sp.stocks.length * 0.5)) {
+        if (isStockPayloadBehind(sp, latestMarketDate, payload.dates.length)) {
           stocksBehind = true;
+          break;
         }
       } catch {
-        stocksBehind = false;
+        // Ignore unreadable shard during pre-check
       }
     }
 
@@ -570,11 +638,13 @@ async function performSync(force: boolean): Promise<RealDataSyncResult> {
     }
 
     if (!hasNewDates && !sameDayChanged && stocksBehind) {
-      await syncRealStockData(payload.dates, dateIndexMap, 5);
+      const stkRes = await syncRealStockData(payload.dates, dateIndexMap, 5, {
+        onlyBehindShards: !force,
+      });
       clearMarketDatasetCache();
       lastCheckedAtMs = Date.now();
       const res: RealDataSyncResult = {
-        updated: true,
+        updated: stkRes.updatedShards > 0,
         latestDate: previousDate,
         previousDate,
         addedDays: 0,
