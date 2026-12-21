@@ -2,7 +2,8 @@
   "strategyVersion": "v10",
   "strategyLabel": "v10.0 零前视10万实盘Alpha",
   "initialCapital": 100000,
-  "updatedAt": "2026-12-21 21:51:59",
+  "updatedAt": "2026-12-21 22:13:17",
+  "lastSummarySentDate": "2026-12-21",
   "dispatchedKeys": [],
   "trades": [
     {
@@ -14933,6 +14934,20 @@
     }
   ],
   "runLogs": [
+    {
+      "runId": "run-50819284217",
+      "runAtCst": "2026-12-21 22:13:17",
+      "marketDate": "2026-12-21",
+      "clockText": "22:13:17",
+      "source": "github_actions",
+      "status": "pushed_summary",
+      "quotesUpdated": true,
+      "tradesDetected": 0,
+      "pushedTrades": 0,
+      "pushedOrders": 0,
+      "dailySummarySent": true,
+      "note": "16:00 每日持仓与交易汇总已发送（当日成交 0 笔 · 持仓 10 只）"
+    },
     {
       "runId": "run-50815285967",
       "runAtCst": "2026-12-21 21:51:59",
