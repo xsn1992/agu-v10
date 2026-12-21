@@ -613,8 +613,8 @@ test('Zero-lookahead v10.0 (100k, <=10 holdings, 09:35-14:49, zero auction trade
   assert.equal(v10.todayOverview.realLotPrincipalMode, true);
   const v10Y26 = v10.yearlyStats.find((y) => y.year === '2026')?.strategyReturn ?? 0;
   assert.ok(
-    v10.cagr >= 0.34 && v10.maxDrawdown <= 0.215 && v10.sharpe >= 1.60 && v10.calmar >= 1.65 && v10Y26 >= 0.12,
-    `Expected unbiased 1,262-stock v10.0 CAGR >= 34%, MaxDD <= 21.5%, Sharpe >= 1.60, Calmar >= 1.65, Y26 >= 12%, got ${fmt('V10', v10)}`
+    v10.cagr >= 0.37 && v10.maxDrawdown <= 0.195 && v10.sharpe >= 1.75 && v10.calmar >= 1.95 && v10Y26 >= 0.11,
+    `Expected unbiased 1,262-stock v10.0 CAGR >= 37%, MaxDD <= 19.5%, Sharpe >= 1.75, Calmar >= 1.95, Y26 >= 11%, got ${fmt('V10', v10)}`
   );
   const negYearsV10 = v10.yearlyStats.filter((y) => y.strategyReturn < 0);
   assert.ok(

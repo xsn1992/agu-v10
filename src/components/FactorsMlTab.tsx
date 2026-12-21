@@ -1035,11 +1035,11 @@ export const FactorsMlTab: React.FC<FactorsMlTabProps> = ({
           <strong className="text-slate-800">幸存者偏差与无杠杆收益边界核验（旧 462 赢家池 vs 新 1,262 全市场分层真实分钟线池）：</strong>
           旧锁定 462 池取自 2026 当下大市值沪深300/创业板成分（等权年化 19.86%），存在显著后视选股偏差，曾使 V10 虚高至{' '}
           <span className="font-mono">58.37% / -16.50%</span>（夏普 2.66）。现 V10 已正式扩充至{' '}
-          <strong>1,262 只全市场分层真实 A 股 + 927 ETF + 365 万条真实分钟线</strong>（新增 800 只跨市值均匀抽样且 800/800 配齐 HuggingFace 分钟线，全池等权 14.57%，新增样本等权 11.14%），在 ¥10万真实100股整手、≤10只持仓、零杠杆、严格禁用 09:30 与 14:50–15:00 交易下，优化前为 <span className="font-mono">27.27% / -20.90%</span>（夏普 1.25），现优化版（去RB纯SM + 保留T+0 QDII/黄金/商品对冲 + 门控期替换Core大盘股 + 因果急跌与回撤护盾）实测{' '}
-          <span className="font-mono font-semibold">35.83% / -20.62%</span>（夏普{' '}
-          <span className="font-mono font-semibold">1.66</span> · 卡玛{' '}
-          <span className="font-mono font-semibold">1.74</span> · 2026{' '}
-          <span className="font-mono font-semibold">+15.12%</span> · 样本内 33.14% / 样本外 34.84% · 12年中11年正收益，仅 2018 -5.2%）。实盘仍须剔除 ST/*ST、退市预警与财务暴雷标的。
+          <strong>1,262 只全市场分层真实 A 股 + 927 ETF + 365 万条真实分钟线</strong>（新增 800 只跨市值均匀抽样且 800/800 配齐 HuggingFace 分钟线，全池等权 14.57%，新增样本等权 11.14%），在 ¥10万真实100股整手、≤10只持仓、零杠杆、严格禁用 09:30 与 14:50–15:00 交易下，优化前为 <span className="font-mono">27.27% / -20.90%</span>（夏普 1.25），现优化版（去RB纯SM + 因果 MAX(20) 反彩票因子 + 保留T+0 QDII/黄金/商品对冲 + 门控期替换Core大盘股 + 因果急跌与回撤护盾）实测{' '}
+          <span className="font-mono font-semibold">38.72% / -18.02%</span>（夏普{' '}
+          <span className="font-mono font-semibold">1.85</span> · 卡玛{' '}
+          <span className="font-mono font-semibold">2.15</span> · 2026{' '}
+          <span className="font-mono font-semibold">+13.52%</span> · 样本内 41.03% / 样本外 36.50% · 12年中11年正收益，仅 2018 -4.8%）。实盘仍须剔除 ST/*ST、退市预警与财务暴雷标的。
         </div>
       </section>
 

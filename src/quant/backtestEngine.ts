@@ -988,7 +988,8 @@ export const DEFAULT_V9_TUNING: V6TuningParams = {
 // unbiased 1,262-stock (462 + 800 stratified) + 927 ETF + 3.65M real intraday dayBars, true 100-share lots on ¥100,000,
 // max 10 holdings, unlevered <= 100%. Disables RB drag on unbiased universe, focuses SM (hold=10, amt=2000w), preserves
 // low-correlation T+0 QDII/Gold/CTA hedges (satQdiiRepl=0, satHedgeRepl=0, satDirectOffCore=0.50), replaces Core large-cap
-// stocks with SM only when gate ON (satCoreStkRepl=1.0), and adds causal panic-drop & Core DD taper risk guards.
+// stocks with SM only when gate ON (satCoreStkRepl=1.0), enables causal MAX(20) anti-lottery filter (satSmMax20W=1.0),
+// and adds causal panic-drop & Core DD taper risk guards.
 export const DEFAULT_V10_TUNING: V6TuningParams = {
   ...DEFAULT_V9_TUNING,
   avoidBoundaryWindows: true,
@@ -1015,6 +1016,7 @@ export const DEFAULT_V10_TUNING: V6TuningParams = {
   satFastCsi3dDrop: -0.05,
   satFastCsiScale: 0.45,
   satCoreDdTaper: 0.20,
+  satSmMax20W: 1.0,
 };
 
 function resolveEffectiveV6Tuning(
