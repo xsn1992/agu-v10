@@ -1,0 +1,8 @@
+{
+  "name": "ApexQuant A股全天候多因子量化系统",
+  "description": "2015-2026中国股市无前视多因子选股、机器学习风控、实盘指令推送与每日自动复盘量化平台",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

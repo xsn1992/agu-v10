@@ -1,0 +1,13 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+*.tmp
+.env*
+!.env.example
+push-config.json
+.apexquant-push-state.json
+.playwright-cli/
+.aistudio/

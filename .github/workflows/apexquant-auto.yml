@@ -1,0 +1,414 @@
+name: AV10 Zero-Lookahead Live Push
+
+on:
+  schedule:
+    # Pre-warmed zero-delay session daemons (start 15 min EARLY to absorb GitHub cron queue drift!):
+    # AM session: cron 09:15 CST (01:15 UTC) -> pre-warms & ticks exactly 09:30-11:30 CST every 5 min
+    - cron: '15 1 * * 1-5'
+    # PM session: cron 12:45 CST (04:45 UTC) -> pre-warms & ticks exactly 13:00-15:05 CST every 5 min
+    - cron: '45 4 * * 1-5'
+    # Pre-warmed 16:00 CST daily summary (starts 15:45 CST / 07:45 UTC, sleeps until exact 16:00:02 CST)
+    - cron: '45 7 * * 1-5'
+    # Backup 16:12 CST summary catch-up (only fires email if 16:00 email was not yet sent for today)
+    - cron: '12 8 * * 1-5'
+    # Offset watchdog failover (every 15 min during market hours; skips immediately if daemon job is active)
+    - cron: '3,18,33,48 1-3,5-7 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      push_summary:
+        description: 'Force send a test/16:00 summary email to enabled channels'
+        type: boolean
+        default: true
+      sync_history:
+        description: 'Force sync latest historical daily K-lines'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  # Job 1: Pre-warmed AM/PM session daemon (eliminates GitHub 5-min cron cold-start drift)
+  av10-live-session:
+    if: >-
+      github.event_name == 'schedule' &&
+      (github.event.schedule == '15 1 * * 1-5' || github.event.schedule == '45 4 * * 1-5')
+    runs-on: ubuntu-latest
+    timeout-minutes: 175
+    concurrency:
+      group: av10-live-session
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache node_modules
+        id: cache-deps
+        uses: actions/cache@v5
+        with:
+          path: node_modules
+          key: deps-linux-${{ hashFiles('bun.lock', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Restore deduplication state cache
+        uses: actions/cache/restore@v5
+        with:
+          path: .apexquant-push-state.json
+          key: apexquant-push-state-v2-${{ github.run_id }}
+          restore-keys: |
+            apexquant-push-state-v2-
+            apexquant-push-state-
+
+      - name: Download rolling daily market snapshot
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download daily-data-latest \
+            --pattern 'real*DataDaily.json.gz' \
+            --dir src/quant/data \
+            --clobber || echo "No rolling snapshot release yet; using repo baseline."
+
+      - name: Record daily dataset checksum before session
+        id: pre-hash
+        run: |
+          echo "hash=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
+      - name: Run pre-warmed 5-min exact CST session daemon
+        env:
+          TZ: Asia/Shanghai
+          NODE_OPTIONS: '--max-old-space-size=4096'
+          STRATEGY_VERSION: ${{ vars.STRATEGY_VERSION || 'v10' }}
+          SESSION_LOOP: 'true'
+          PUSH_STATE_FILE: .apexquant-push-state.json
+          LIVE_HISTORY_FILE: src/quant/data/v10LiveHistory.json
+          PUSH_AUTO_REFRESH: 'true'
+          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'false' }}
+          PUSH_DINGTALK_WEBHOOK: ${{ secrets.PUSH_DINGTALK_WEBHOOK }}
+          PUSH_DINGTALK_SECRET: ${{ secrets.PUSH_DINGTALK_SECRET }}
+          PUSH_FEISHU_ENABLED: ${{ secrets.PUSH_FEISHU_ENABLED || 'false' }}
+          PUSH_FEISHU_WEBHOOK: ${{ secrets.PUSH_FEISHU_WEBHOOK }}
+          PUSH_FEISHU_SECRET: ${{ secrets.PUSH_FEISHU_SECRET }}
+          PUSH_WEBHOOK_ENABLED: ${{ secrets.PUSH_WEBHOOK_ENABLED || 'false' }}
+          PUSH_WEBHOOK_URL: ${{ secrets.PUSH_WEBHOOK_URL }}
+          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'true' }}
+          PUSH_SMTP_HOST: ${{ secrets.PUSH_SMTP_HOST || secrets.EMAIL_SMTP_SERVER || 'smtp.qq.com' }}
+          PUSH_SMTP_PORT: ${{ secrets.PUSH_SMTP_PORT || secrets.EMAIL_SMTP_PORT || '465' }}
+          PUSH_SMTP_SECURE: ${{ secrets.PUSH_SMTP_SECURE || 'true' }}
+          PUSH_SMTP_USER: ${{ secrets.PUSH_SMTP_USER || secrets.EMAIL_SENDER }}
+          PUSH_SMTP_PASS: ${{ secrets.PUSH_SMTP_PASS || secrets.EMAIL_AUTH_CODE }}
+          PUSH_EMAIL_TO: ${{ secrets.PUSH_EMAIL_TO || secrets.EMAIL_RECEIVER }}
+        run: npx tsx scripts/runGithubLivePush.ts
+
+      - name: Commit updated V10 live trade ledger
+        if: always()
+        run: |
+          if [ -n "$(git status --porcelain src/quant/data/v10LiveHistory.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add src/quant/data/v10LiveHistory.json
+            git commit -m "[skip ci] Update V10 live ledger ($(TZ=Asia/Shanghai date +%Y-%m-%d_%H:%M))"
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main && git push origin HEAD:main && break || sleep 3
+            done
+          fi
+
+      - name: Persist updated daily market data to rolling Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRE_HASH: ${{ steps.pre-hash.outputs.hash }}
+        run: |
+          POST_HASH=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')
+          if [ "$PRE_HASH" != "$POST_HASH" ]; then
+            if gh release view daily-data-latest >/dev/null 2>&1; then
+              gh release upload daily-data-latest \
+                src/quant/data/realMarketDataDaily.json.gz \
+                src/quant/data/realStockDataDaily.json.gz \
+                --clobber
+            else
+              gh release create daily-data-latest \
+                src/quant/data/realMarketDataDaily.json.gz \
+                src/quant/data/realStockDataDaily.json.gz \
+                --title "AV10 Rolling Daily Market Snapshot" \
+                --notes "Automated daily market K-line snapshot updated after close." \
+                --target "${{ github.sha }}"
+            fi
+          fi
+
+      - name: Save deduplication state cache
+        if: always() && hashFiles('.apexquant-push-state.json') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: .apexquant-push-state.json
+          key: apexquant-push-state-v2-${{ github.run_id }}
+
+  # Job 2: Watchdog failover & manual dispatch single-shot runner
+  av10-watchdog-or-manual:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.event.schedule == '3,18,33,48 1-3,5-7 * * 1-5')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: av10-watchdog
+      cancel-in-progress: false
+    steps:
+      - name: Check whether pre-warmed session daemon is already active
+        id: guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "run_check=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CST_HHMM=$(TZ=Asia/Shanghai date +%H%M)
+          if { [ "$CST_HHMM" -ge 0930 ] && [ "$CST_HHMM" -le 1135 ]; } || { [ "$CST_HHMM" -ge 1300 ] && [ "$CST_HHMM" -le 1510 ]; }; then
+            ACTIVE=$(gh api "repos/${REPO}/actions/workflows/apexquant-auto.yml/runs?status=in_progress&per_page=10" --jq '[.workflow_runs[] | select(.id != '"${{ github.run_id }}"' and (.event == "schedule"))] | length' 2>/dev/null || echo "0")
+            if [ "${ACTIVE:-0}" -gt 0 ]; then
+              echo "Daemon already running (${ACTIVE}); skipping watchdog fallback."
+              echo "run_check=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Daemon not active; executing failover single-shot check!"
+              echo "run_check=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "Outside trading session (${CST_HHMM} CST); skipping watchdog."
+            echo "run_check=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.guard.outputs.run_check == 'true'
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 24
+        if: steps.guard.outputs.run_check == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Setup Bun
+        if: steps.guard.outputs.run_check == 'true'
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache node_modules
+        if: steps.guard.outputs.run_check == 'true'
+        id: cache-deps
+        uses: actions/cache@v5
+        with:
+          path: node_modules
+          key: deps-linux-${{ hashFiles('bun.lock', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.guard.outputs.run_check == 'true' && steps.cache-deps.outputs.cache-hit != 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Restore deduplication state cache
+        if: steps.guard.outputs.run_check == 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: .apexquant-push-state.json
+          key: apexquant-push-state-v2-${{ github.run_id }}
+          restore-keys: |
+            apexquant-push-state-v2-
+            apexquant-push-state-
+
+      - name: Download rolling daily market snapshot
+        if: steps.guard.outputs.run_check == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download daily-data-latest \
+            --pattern 'real*DataDaily.json.gz' \
+            --dir src/quant/data \
+            --clobber || echo "No rolling snapshot release yet; using repo baseline."
+
+      - name: Run single-shot check & alert push
+        if: steps.guard.outputs.run_check == 'true'
+        env:
+          TZ: Asia/Shanghai
+          NODE_OPTIONS: '--max-old-space-size=4096'
+          STRATEGY_VERSION: ${{ vars.STRATEGY_VERSION || 'v10' }}
+          FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          SYNC_DAILY_HISTORY: ${{ github.event_name == 'workflow_dispatch' && (inputs.sync_history == true || inputs.sync_history == 'true') && 'true' || 'false' }}
+          PUSH_DAILY_SUMMARY: ${{ github.event_name == 'workflow_dispatch' && (inputs.push_summary == true || inputs.push_summary == 'true') && 'true' || 'false' }}
+          PUSH_STATE_FILE: .apexquant-push-state.json
+          LIVE_HISTORY_FILE: src/quant/data/v10LiveHistory.json
+          PUSH_AUTO_REFRESH: 'true'
+          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'false' }}
+          PUSH_DINGTALK_WEBHOOK: ${{ secrets.PUSH_DINGTALK_WEBHOOK }}
+          PUSH_DINGTALK_SECRET: ${{ secrets.PUSH_DINGTALK_SECRET }}
+          PUSH_FEISHU_ENABLED: ${{ secrets.PUSH_FEISHU_ENABLED || 'false' }}
+          PUSH_FEISHU_WEBHOOK: ${{ secrets.PUSH_FEISHU_WEBHOOK }}
+          PUSH_FEISHU_SECRET: ${{ secrets.PUSH_FEISHU_SECRET }}
+          PUSH_WEBHOOK_ENABLED: ${{ secrets.PUSH_WEBHOOK_ENABLED || 'false' }}
+          PUSH_WEBHOOK_URL: ${{ secrets.PUSH_WEBHOOK_URL }}
+          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'true' }}
+          PUSH_SMTP_HOST: ${{ secrets.PUSH_SMTP_HOST || secrets.EMAIL_SMTP_SERVER || 'smtp.qq.com' }}
+          PUSH_SMTP_PORT: ${{ secrets.PUSH_SMTP_PORT || secrets.EMAIL_SMTP_PORT || '465' }}
+          PUSH_SMTP_SECURE: ${{ secrets.PUSH_SMTP_SECURE || 'true' }}
+          PUSH_SMTP_USER: ${{ secrets.PUSH_SMTP_USER || secrets.EMAIL_SENDER }}
+          PUSH_SMTP_PASS: ${{ secrets.PUSH_SMTP_PASS || secrets.EMAIL_AUTH_CODE }}
+          PUSH_EMAIL_TO: ${{ secrets.PUSH_EMAIL_TO || secrets.EMAIL_RECEIVER }}
+        run: npx tsx scripts/runGithubLivePush.ts
+
+      - name: Commit updated V10 live trade ledger
+        if: steps.guard.outputs.run_check == 'true' && success()
+        run: |
+          if [ -n "$(git status --porcelain src/quant/data/v10LiveHistory.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add src/quant/data/v10LiveHistory.json
+            git commit -m "[skip ci] Update V10 live ledger ($(TZ=Asia/Shanghai date +%Y-%m-%d_%H:%M))"
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main && git push origin HEAD:main && break || sleep 3
+            done
+          fi
+
+      - name: Save deduplication state cache
+        if: always() && hashFiles('.apexquant-push-state.json') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: .apexquant-push-state.json
+          key: apexquant-push-state-v2-${{ github.run_id }}
+
+  # Job 3: Dedicated pre-warmed 16:00 CST daily holdings & trades summary (+ 16:12 backup)
+  av10-daily-summary:
+    if: >-
+      github.event_name == 'schedule' &&
+      (github.event.schedule == '45 7 * * 1-5' || github.event.schedule == '12 8 * * 1-5')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: av10-daily-summary
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache node_modules
+        id: cache-deps
+        uses: actions/cache@v5
+        with:
+          path: node_modules
+          key: deps-linux-${{ hashFiles('bun.lock', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Restore deduplication state cache
+        uses: actions/cache/restore@v5
+        with:
+          path: .apexquant-push-state.json
+          key: apexquant-push-state-v2-${{ github.run_id }}
+          restore-keys: |
+            apexquant-push-state-v2-
+            apexquant-push-state-
+
+      - name: Download rolling daily market snapshot
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download daily-data-latest \
+            --pattern 'real*DataDaily.json.gz' \
+            --dir src/quant/data \
+            --clobber || echo "No rolling snapshot release yet; using repo baseline."
+
+      - name: Record daily dataset checksum before summary
+        id: pre-hash
+        run: |
+          echo "hash=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
+      - name: Wait until exact 16:00 CST & send daily holdings + trades email
+        env:
+          TZ: Asia/Shanghai
+          NODE_OPTIONS: '--max-old-space-size=4096'
+          STRATEGY_VERSION: ${{ vars.STRATEGY_VERSION || 'v10' }}
+          WAIT_UNTIL_1600: 'true'
+          SYNC_DAILY_HISTORY: 'true'
+          PUSH_DAILY_SUMMARY: 'true'
+          PUSH_STATE_FILE: .apexquant-push-state.json
+          LIVE_HISTORY_FILE: src/quant/data/v10LiveHistory.json
+          PUSH_AUTO_REFRESH: 'true'
+          PUSH_DINGTALK_ENABLED: ${{ secrets.PUSH_DINGTALK_ENABLED || 'false' }}
+          PUSH_DINGTALK_WEBHOOK: ${{ secrets.PUSH_DINGTALK_WEBHOOK }}
+          PUSH_DINGTALK_SECRET: ${{ secrets.PUSH_DINGTALK_SECRET }}
+          PUSH_FEISHU_ENABLED: ${{ secrets.PUSH_FEISHU_ENABLED || 'false' }}
+          PUSH_FEISHU_WEBHOOK: ${{ secrets.PUSH_FEISHU_WEBHOOK }}
+          PUSH_FEISHU_SECRET: ${{ secrets.PUSH_FEISHU_SECRET }}
+          PUSH_WEBHOOK_ENABLED: ${{ secrets.PUSH_WEBHOOK_ENABLED || 'false' }}
+          PUSH_WEBHOOK_URL: ${{ secrets.PUSH_WEBHOOK_URL }}
+          PUSH_EMAIL_ENABLED: ${{ secrets.PUSH_EMAIL_ENABLED || 'true' }}
+          PUSH_SMTP_HOST: ${{ secrets.PUSH_SMTP_HOST || secrets.EMAIL_SMTP_SERVER || 'smtp.qq.com' }}
+          PUSH_SMTP_PORT: ${{ secrets.PUSH_SMTP_PORT || secrets.EMAIL_SMTP_PORT || '465' }}
+          PUSH_SMTP_SECURE: ${{ secrets.PUSH_SMTP_SECURE || 'true' }}
+          PUSH_SMTP_USER: ${{ secrets.PUSH_SMTP_USER || secrets.EMAIL_SENDER }}
+          PUSH_SMTP_PASS: ${{ secrets.PUSH_SMTP_PASS || secrets.EMAIL_AUTH_CODE }}
+          PUSH_EMAIL_TO: ${{ secrets.PUSH_EMAIL_TO || secrets.EMAIL_RECEIVER }}
+        run: npx tsx scripts/runGithubLivePush.ts
+
+      - name: Commit updated V10 live trade ledger
+        if: success()
+        run: |
+          if [ -n "$(git status --porcelain src/quant/data/v10LiveHistory.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add src/quant/data/v10LiveHistory.json
+            git commit -m "[skip ci] 16:00 summary V10 live ledger ($(TZ=Asia/Shanghai date +%Y-%m-%d_%H:%M))"
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main && git push origin HEAD:main && break || sleep 3
+            done
+          fi
+
+      - name: Persist updated daily market data to rolling Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRE_HASH: ${{ steps.pre-hash.outputs.hash }}
+        run: |
+          POST_HASH=$(sha256sum src/quant/data/realMarketDataDaily.json.gz src/quant/data/realStockDataDaily.json.gz | sha256sum | awk '{print $1}')
+          if [ "$PRE_HASH" != "$POST_HASH" ]; then
+            if gh release view daily-data-latest >/dev/null 2>&1; then
+              gh release upload daily-data-latest \
+                src/quant/data/realMarketDataDaily.json.gz \
+                src/quant/data/realStockDataDaily.json.gz \
+                --clobber
+            else
+              gh release create daily-data-latest \
+                src/quant/data/realMarketDataDaily.json.gz \
+                src/quant/data/realStockDataDaily.json.gz \
+                --title "AV10 Rolling Daily Market Snapshot" \
+                --notes "Automated daily market K-line snapshot updated after close." \
+                --target "${{ github.sha }}"
+            fi
+          fi
+
+      - name: Save deduplication state cache
+        if: always() && hashFiles('.apexquant-push-state.json') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: .apexquant-push-state.json
+          key: apexquant-push-state-v2-${{ github.run_id }}
