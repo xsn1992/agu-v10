@@ -1,0 +1,203 @@
+name: AV10 Zero-Bias Audit & Sweep
+
+# Fully isolated manual-only workflow for EXTRA_800 blind testing & <15% MaxDD Pareto sweep.
+# Does NOT run on cron/schedule and does NOT touch apexquant-auto.yml or v10LiveHistory.json.
+on:
+  workflow_dispatch:
+    inputs:
+      use_minute_exec:
+        description: 'Use real intraday minute shards (slower, higher fidelity)'
+        type: boolean
+        default: false
+      enable_dingtalk:
+        description: 'Push concise Top-5 report to DingTalk if PUSH_DINGTALK_WEBHOOK secret is set'
+        type: boolean
+        default: true
+      commit_results_branch:
+        description: 'Commit REPORT.md & CSV to the isolated audit-results branch for permanent viewing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  audit-meta:
+    name: Universe & Survivorship Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache node_modules
+        id: cache-deps
+        uses: actions/cache@v5
+        with:
+          path: node_modules
+          key: deps-linux-${{ hashFiles('bun.lock', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Download rolling daily snapshot if present
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download daily-data-latest \
+            --pattern 'real*.json.gz' \
+            --dir src/quant/data \
+            --clobber || echo "Using repo baseline datasets."
+
+      - name: Run universe bias audit
+        env:
+          NODE_OPTIONS: '--max-old-space-size=6144'
+        run: npx tsx scripts/auditUniverseSweep.ts --mode=audit
+
+      - name: Upload audit metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: av10-audit-meta
+          path: audit-results/audit-meta.json
+          retention-days: 90
+
+  sweep-matrix:
+    name: Sweep Shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache node_modules
+        id: cache-deps
+        uses: actions/cache@v5
+        with:
+          path: node_modules
+          key: deps-linux-${{ hashFiles('bun.lock', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Download rolling daily snapshot if present
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download daily-data-latest \
+            --pattern 'real*.json.gz' \
+            --dir src/quant/data \
+            --clobber || echo "Using repo baseline datasets."
+
+      - name: Run sweep shard ${{ matrix.shard }}
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
+        run: |
+          npx tsx scripts/auditUniverseSweep.ts \
+            --mode=sweep \
+            --shard=${{ matrix.shard }} \
+            --shards=4 \
+            --minute=${{ inputs.use_minute_exec }}
+
+      - name: Upload shard results
+        uses: actions/upload-artifact@v4
+        with:
+          name: av10-audit-shard-${{ matrix.shard }}
+          path: audit-results/shard-${{ matrix.shard }}.json
+          retention-days: 90
+
+  merge-and-report:
+    name: Merge Report & Publish
+    needs: [audit-meta, sweep-matrix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache node_modules
+        id: cache-deps
+        uses: actions/cache@v5
+        with:
+          path: node_modules
+          key: deps-linux-${{ hashFiles('bun.lock', 'package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Download audit meta and all shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: av10-audit-*
+          path: audit-results
+          merge-multiple: true
+
+      - name: Merge results, generate Summary & optional DingTalk push
+        env:
+          PUSH_DINGTALK_ENABLED: ${{ inputs.enable_dingtalk }}
+          PUSH_DINGTALK_WEBHOOK: ${{ secrets.PUSH_DINGTALK_WEBHOOK }}
+          PUSH_DINGTALK_KEYWORD: ${{ secrets.PUSH_DINGTALK_KEYWORD || 'V10' }}
+        run: npx tsx scripts/auditUniverseSweep.ts --mode=merge
+
+      - name: Upload combined report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: av10-audit-report
+          path: |
+            audit-results/REPORT.md
+            audit-results/sweep_results.csv
+            audit-results/sweep_results.json
+            audit-results/audit-meta.json
+          retention-days: 90
+
+      - name: Commit report to isolated audit-results branch
+        if: ${{ inputs.commit_results_branch }}
+        run: |
+          mkdir -p /tmp/av10-out
+          cp audit-results/REPORT.md audit-results/sweep_results.csv audit-results/sweep_results.json audit-results/audit-meta.json /tmp/av10-out/
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin audit-results >/dev/null 2>&1; then
+            git fetch origin audit-results
+            git checkout -B audit-results origin/audit-results
+          else
+            git checkout --orphan audit-results
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          rm -rf audit-results
+          mkdir -p audit-results
+          cp /tmp/av10-out/* audit-results/
+          cp /tmp/av10-out/REPORT.md README.md
+          git add README.md audit-results/
+          git commit -m "Update AV10 sweep report ($(TZ=Asia/Shanghai date +%Y-%m-%d_%H:%M))" || echo "No changes to commit."
+          git push origin audit-results
