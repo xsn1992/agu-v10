@@ -2,7 +2,7 @@
   "strategyVersion": "v10",
   "strategyLabel": "v10.0 零前视10万实盘Alpha",
   "initialCapital": 100000,
-  "updatedAt": "2026-12-28 16:23:55",
+  "updatedAt": "2026-12-29 09:37:06",
   "lastSummarySentDate": "2026-12-28",
   "dispatchedKeys": [
     "T|2026-12-23|603800.SH|SELL|09:35:00",
@@ -15008,7 +15008,7 @@
     {
       "date": "2026-12-28",
       "nav": 41.5461,
-      "equityRmb": 99970,
+      "equityRmb": 106434,
       "csi300Nav": 1.0036,
       "dailyReturnPct": -0.03,
       "csi300DailyReturnPct": -0.07,
@@ -15089,9 +15089,108 @@
           "holdingDays": 1
         }
       ]
+    },
+    {
+      "date": "2026-12-29",
+      "nav": 41.5609,
+      "equityRmb": 100040,
+      "csi300Nav": 1.006,
+      "dailyReturnPct": 0.04,
+      "csi300DailyReturnPct": 0.24,
+      "cumReturnPct": 6.47,
+      "maxDrawdownPct": -12.1,
+      "holdingsCount": 4,
+      "cashRmb": 100,
+      "equityExposurePct": 100,
+      "tradesCount": 0,
+      "executedTradesSummary": "全天稳健持仓 · 无触发调仓",
+      "heldPositions": [
+        {
+          "id": "sh511580",
+          "code": "511580.SH",
+          "name": "国债ETF招商",
+          "sector": "利率/信用债券",
+          "assetType": "etf",
+          "shares": 400,
+          "weightPct": 44.17,
+          "currentPrice": 110.372,
+          "avgCostPrice": 110.3549,
+          "marketValueRmb": 44149,
+          "dailyReturnPct": 0.01,
+          "unrealizedPnlRmb": 7,
+          "unrealizedPnlPct": 0.02,
+          "entryDate": "2026-12-01",
+          "holdingDays": 20
+        },
+        {
+          "id": "sz159651",
+          "code": "159651.SZ",
+          "name": "国开0-3",
+          "sector": "利率/信用债券",
+          "assetType": "etf",
+          "shares": 400,
+          "weightPct": 43.52,
+          "currentPrice": 108.698,
+          "avgCostPrice": 108.6785,
+          "marketValueRmb": 43479,
+          "dailyReturnPct": 0,
+          "unrealizedPnlRmb": 8,
+          "unrealizedPnlPct": 0.02,
+          "entryDate": "2026-12-01",
+          "holdingDays": 20
+        },
+        {
+          "id": "sz159699",
+          "code": "159699.SZ",
+          "name": "恒生消费",
+          "sector": "跨境QDII/港股(T+0)",
+          "assetType": "etf",
+          "shares": 8700,
+          "weightPct": 7.89,
+          "currentPrice": 0.896,
+          "avgCostPrice": 0.9039,
+          "marketValueRmb": 7795,
+          "dailyReturnPct": 0.34,
+          "unrealizedPnlRmb": -68,
+          "unrealizedPnlPct": -0.87,
+          "entryDate": "2026-12-08",
+          "holdingDays": 15
+        },
+        {
+          "id": "sh513920",
+          "code": "513920.SH",
+          "name": "港股通央企红利ETF华安",
+          "sector": "跨境QDII/港股(T+0)",
+          "assetType": "etf",
+          "shares": 2700,
+          "weightPct": 4.34,
+          "currentPrice": 1.609,
+          "avgCostPrice": 1.6016,
+          "marketValueRmb": 4344,
+          "dailyReturnPct": 0.19,
+          "unrealizedPnlRmb": 20,
+          "unrealizedPnlPct": 0.46,
+          "entryDate": "2026-12-25",
+          "holdingDays": 2
+        }
+      ]
     }
   ],
   "runLogs": [
+    {
+      "runId": "run-52426381947",
+      "runAtCst": "2026-12-29 09:37:06",
+      "marketDate": "2026-12-29",
+      "clockText": "09:37:06",
+      "source": "github_actions",
+      "status": "checked_hold",
+      "quotesUpdated": true,
+      "tradesDetected": 0,
+      "pushedTrades": 0,
+      "pushedOrders": 0,
+      "dailySummarySent": false,
+      "note": "监控正常 · 当日暂持仓 4 只，未触发新买卖"
+    },
     {
       "runId": "run-52256065812",
       "runAtCst": "2026-12-28 16:23:55",
