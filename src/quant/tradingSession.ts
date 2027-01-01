@@ -203,6 +203,205 @@ export function isWithinGithubCatchupWindow(now: Date = new Date()): boolean {
   return morningCatchup || afternoonCatchup;
 }
 
+export interface AShareTradingDayCheck {
+  dateStr: string;
+  clockText: string;
+  isTradingDay: boolean;
+  confirmed: boolean;
+  source: 'weekend' | 'szse-calendar' | 'tencent-quote' | 'weekday-fallback';
+  detail: string;
+}
+
+const SZSE_CALENDAR_MONTH_URL =
+  'https://www.szse.cn/api/report/exchange/onepersistenthour/monthList?month=';
+const TENCENT_INDEX_QUOTE_URL = 'https://qt.gtimg.cn/q=sh000300';
+const TRADING_DAY_FETCH_TIMEOUT_MS = 8000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchSzseTradingDayFromCalendar(
+  dateStr: string,
+  timeoutMs: number = TRADING_DAY_FETCH_TIMEOUT_MS
+): Promise<{ ok: boolean; isTradingDay?: boolean; detail: string }> {
+  const month = dateStr.slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) {
+    return { ok: false, detail: `无效日期 ${dateStr}` };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `${SZSE_CALENDAR_MONTH_URL}${month}`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Referer: 'https://www.szse.cn/aboutus/calendar/',
+          Accept: 'application/json, text/plain, */*',
+        },
+      },
+      timeoutMs
+    );
+    if (!res.ok) {
+      return { ok: false, detail: `深交所日历 HTTP ${res.status}` };
+    }
+    const json = (await res.json()) as {
+      data?: Array<{ jyrq?: string; jybz?: string | number }>;
+    };
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const row = rows.find((r) => r && String(r.jyrq || '').trim() === dateStr);
+    if (!row) {
+      return { ok: false, detail: `深交所日历缺少 ${dateStr} 数据` };
+    }
+    const flag = String(row.jybz ?? '').trim();
+    if (flag !== '0' && flag !== '1') {
+      return { ok: false, detail: `深交所日历交易标志异常 (${flag || '空'})` };
+    }
+    return {
+      ok: true,
+      isTradingDay: flag === '1',
+      detail: `深交所官方交易日历 jybz=${flag}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: `深交所日历请求失败: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+async function fetchTencentIndexLatestDate(
+  timeoutMs: number = TRADING_DAY_FETCH_TIMEOUT_MS
+): Promise<{ ok: boolean; marketDate?: string; detail: string }> {
+  try {
+    const res = await fetchWithTimeout(
+      TENCENT_INDEX_QUOTE_URL,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Referer: 'https://gu.qq.com/',
+        },
+      },
+      timeoutMs
+    );
+    if (!res.ok) {
+      return { ok: false, detail: `腾讯行情 HTTP ${res.status}` };
+    }
+    const raw = new TextDecoder('latin1').decode(await res.arrayBuffer());
+    const m = raw.match(/v_sh000300="([^"]*)"/);
+    if (!m) {
+      return { ok: false, detail: '腾讯行情响应缺少 sh000300' };
+    }
+    const parts = m[1].split('~');
+    const tsRaw = (parts[30] || '').trim();
+    const tsDigits = tsRaw.replace(/\D/g, '');
+    if (tsDigits.length < 8) {
+      return { ok: false, detail: '腾讯行情缺少有效时间戳' };
+    }
+    const marketDate = `${tsDigits.slice(0, 4)}-${tsDigits.slice(4, 6)}-${tsDigits.slice(6, 8)}`;
+    return {
+      ok: true,
+      marketDate,
+      detail: `腾讯 sh000300 最新行情时间 ${tsRaw}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: `腾讯行情请求失败: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/**
+ * Resolves whether today (Asia/Shanghai) is an A-share trading day.
+ * Primary source: SZSE official trading calendar API.
+ * Fallback: Tencent sh000300 quote date (only conclusive at/after 09:45 CST
+ * when today's quote is absent, or whenever today's quote is present).
+ * If all remote sources fail, fail-open on weekdays so real sessions are not missed;
+ * runSingleTick still performs an in-session live-quote-date check.
+ */
+export async function resolveAShareTradingDayStatus(
+  now: Date = new Date()
+): Promise<AShareTradingDayCheck> {
+  const { dateStr, clockText, weekday, minutesOfDay } = getChinaClockParts(now);
+  if (weekday < 1 || weekday > 5) {
+    return {
+      dateStr,
+      clockText,
+      isTradingDay: false,
+      confirmed: true,
+      source: 'weekend',
+      detail: '周末休市',
+    };
+  }
+
+  const szse = await fetchSzseTradingDayFromCalendar(dateStr);
+  if (szse.ok && typeof szse.isTradingDay === 'boolean') {
+    return {
+      dateStr,
+      clockText,
+      isTradingDay: szse.isTradingDay,
+      confirmed: true,
+      source: 'szse-calendar',
+      detail: szse.detail,
+    };
+  }
+
+  const tencent = await fetchTencentIndexLatestDate();
+  if (tencent.ok && tencent.marketDate) {
+    if (tencent.marketDate === dateStr) {
+      return {
+        dateStr,
+        clockText,
+        isTradingDay: true,
+        confirmed: true,
+        source: 'tencent-quote',
+        detail: `${tencent.detail}，已出现今日行情`,
+      };
+    }
+    if (tencent.marketDate < dateStr) {
+      if (minutesOfDay >= 9 * 60 + 45) {
+        return {
+          dateStr,
+          clockText,
+          isTradingDay: false,
+          confirmed: true,
+          source: 'tencent-quote',
+          detail: `${tencent.detail}，09:45 后仍无今日行情（${szse.detail}）`,
+        };
+      }
+      return {
+        dateStr,
+        clockText,
+        isTradingDay: true,
+        confirmed: false,
+        source: 'weekday-fallback',
+        detail: `深交所日历不可用（${szse.detail}）；${tencent.detail}，09:45 前无法据此判定休市，暂按工作日放行并由盘中行情二次校验`,
+      };
+    }
+  }
+
+  return {
+    dateStr,
+    clockText,
+    isTradingDay: true,
+    confirmed: false,
+    source: 'weekday-fallback',
+    detail: `深交所日历不可用（${szse.detail}）；腾讯行情亦不可用（${tencent.detail}），暂按工作日放行`,
+  };
+}
+
 export function isAllowedOutboundUrl(rawUrl: string): {
   ok: boolean;
   url?: URL;

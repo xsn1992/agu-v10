@@ -15,6 +15,7 @@ import {
   getChinaClockParts,
   getTradingSessionStatus,
   isWithinGithubCatchupWindow,
+  resolveAShareTradingDayStatus,
 } from '../src/quant/tradingSession';
 import {
   buildScaledHoldingPnlMap,
@@ -165,7 +166,12 @@ async function runSingleTick(opts: {
   statePath: string;
   archivePath: string;
   strategy: ReturnType<typeof resolveStrategyTarget>;
-}): Promise<{ pushedTrades: number; pushedOrders: number; dailySummarySent: boolean }> {
+}): Promise<{
+  pushedTrades: number;
+  pushedOrders: number;
+  dailySummarySent: boolean;
+  nonTradingDay?: boolean;
+}> {
   const {
     forceRun,
     syncDailyHistory,
@@ -270,6 +276,25 @@ async function runSingleTick(opts: {
   console.log(
     `[AV10] Live quotes (${liveQuote.source}): updated=${liveQuote.updated}, quotes=${liveQuote.totalQuotes}, marketTime=${liveQuote.marketDate} ${liveQuote.marketTime}, elapsed=${liveQuote.elapsedMs}ms`
   );
+
+  // Second-layer trading-day guard: on an A-share holiday the live index quote date
+  // remains the previous trading day. Skip the whole tick so no signals/summaries fire.
+  if (
+    session.isWeekday &&
+    liveQuote.ok &&
+    liveQuote.marketDate &&
+    liveQuote.marketDate < session.dateStr
+  ) {
+    console.log(
+      `[AV10] 实时行情最新交易日为 ${liveQuote.marketDate}，早于今日 ${session.dateStr} CST；判定今日非 A 股交易日，跳过本次任务。`
+    );
+    return {
+      pushedTrades: 0,
+      pushedOrders: 0,
+      dailySummarySent: false,
+      nonTradingDay: true,
+    };
+  }
 
   const result = runBacktest(strategy.config);
   const marketDate = result.dailyReview.date;
@@ -475,6 +500,25 @@ async function main() {
     process.env.LIVE_HISTORY_FILE || DEFAULT_ARCHIVE_PATH
   );
 
+  // Trading-day guard: skip weekends and A-share statutory holidays for every mode
+  // (single / session / summary), regardless of how the workflow was triggered.
+  const tradingDay = await resolveAShareTradingDayStatus();
+  if (!tradingDay.isTradingDay) {
+    console.log(
+      `[AV10] ${tradingDay.dateStr} ${tradingDay.clockText} CST 非 A 股交易日（${tradingDay.detail}，来源=${tradingDay.source}）；跳过本次任务。`
+    );
+    return;
+  }
+  if (!tradingDay.confirmed) {
+    console.warn(
+      `[AV10] 交易日校验未确认（${tradingDay.detail}）；暂按工作日继续，盘中将以实时行情日期二次校验。`
+    );
+  } else {
+    console.log(
+      `[AV10] ${tradingDay.dateStr} 为 A 股交易日（来源=${tradingDay.source}，${tradingDay.detail}）。`
+    );
+  }
+
   // Pre-warmed 16:00 CST daily summary mode (absorbs GitHub cron startup delay)
   if (waitUntil1600) {
     const startClock = getChinaClockParts();
@@ -523,6 +567,7 @@ async function main() {
       await sleep(preWait);
     }
 
+    let consecutiveNonTradingTicks = 0;
     while (true) {
       const nowParts = getChinaClockParts();
       if (nowParts.minutesOfDay > sessionEnd + 1) {
@@ -530,7 +575,7 @@ async function main() {
         break;
       }
       try {
-        await runSingleTick({
+        const tickResult = await runSingleTick({
           forceRun: false,
           syncDailyHistory: !isMorning && nowParts.minutesOfDay >= 15 * 60 + 5,
           pushDailySummary: false,
@@ -539,6 +584,20 @@ async function main() {
           archivePath,
           strategy,
         });
+        if (tickResult.nonTradingDay) {
+          consecutiveNonTradingTicks += 1;
+          console.log(
+            `[AV10] Live-quote guard flagged non-trading day (${consecutiveNonTradingTicks}/2).`
+          );
+          if (consecutiveNonTradingTicks >= 2) {
+            console.log(
+              `[AV10] Confirmed non-trading day after ${consecutiveNonTradingTicks} consecutive ticks; exiting session daemon cleanly.`
+            );
+            return;
+          }
+        } else {
+          consecutiveNonTradingTicks = 0;
+        }
       } catch (tickErr) {
         console.error(`[AV10] Tick error at ${nowParts.clockText} CST (will retry next 5-min mark):`, tickErr);
       }
