@@ -208,8 +208,49 @@ export interface AShareTradingDayCheck {
   clockText: string;
   isTradingDay: boolean;
   confirmed: boolean;
-  source: 'weekend' | 'szse-calendar' | 'tencent-quote' | 'weekday-fallback';
+  source: 'weekend' | 'builtin-calendar' | 'szse-calendar' | 'tencent-quote' | 'weekday-fallback';
   detail: string;
+}
+
+// 2027 年 A 股工作日休市日（来源：深交所官方交易日历接口 monthList，逐个核对）。
+// GitHub Actions runner 位于海外，直连 szse.cn 可能失败；内置当年官方日历可立即判定。
+const ASHARE_WEEKDAY_HOLIDAYS_2027 = new Set<string>([
+  '2027-01-01', // 元旦
+  '2027-02-05', // 春节
+  '2027-02-08',
+  '2027-02-09',
+  '2027-02-10',
+  '2027-02-11',
+  '2027-02-12',
+  '2027-04-05', // 清明节
+  '2027-05-03', // 劳动节
+  '2027-05-04',
+  '2027-05-05',
+  '2027-06-09', // 端午节
+  '2027-09-15', // 中秋节
+  '2027-10-01', // 国庆节
+  '2027-10-04',
+  '2027-10-05',
+  '2027-10-06',
+  '2027-10-07',
+]);
+
+function getBuiltinAShareCalendarStatus(
+  dateStr: string
+): { known: boolean; isTradingDay?: boolean; detail?: string } {
+  if (!dateStr.startsWith('2027-')) return { known: false };
+  if (ASHARE_WEEKDAY_HOLIDAYS_2027.has(dateStr)) {
+    return {
+      known: true,
+      isTradingDay: false,
+      detail: '内置 2027 年 A 股休市日历（深交所官方日历）',
+    };
+  }
+  return {
+    known: true,
+    isTradingDay: true,
+    detail: '内置 2027 年 A 股交易日历（工作日且非休市日，深交所官方日历）',
+  };
 }
 
 const SZSE_CALENDAR_MONTH_URL =
@@ -325,10 +366,11 @@ async function fetchTencentIndexLatestDate(
 
 /**
  * Resolves whether today (Asia/Shanghai) is an A-share trading day.
- * Primary source: SZSE official trading calendar API.
+ * Primary source: built-in 2027 official calendar (SZSE monthList snapshot),
+ * then live SZSE official trading calendar API for other years.
  * Fallback: Tencent sh000300 quote date (only conclusive at/after 09:45 CST
  * when today's quote is absent, or whenever today's quote is present).
- * If all remote sources fail, fail-open on weekdays so real sessions are not missed;
+ * If all sources fail, fail-open on weekdays so real sessions are not missed;
  * runSingleTick still performs an in-session live-quote-date check.
  */
 export async function resolveAShareTradingDayStatus(
@@ -343,6 +385,18 @@ export async function resolveAShareTradingDayStatus(
       confirmed: true,
       source: 'weekend',
       detail: '周末休市',
+    };
+  }
+
+  const builtin = getBuiltinAShareCalendarStatus(dateStr);
+  if (builtin.known && typeof builtin.isTradingDay === 'boolean') {
+    return {
+      dateStr,
+      clockText,
+      isTradingDay: builtin.isTradingDay,
+      confirmed: true,
+      source: 'builtin-calendar',
+      detail: builtin.detail || '内置 A 股交易日历',
     };
   }
 
